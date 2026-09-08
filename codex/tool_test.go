@@ -184,15 +184,11 @@ func TestSessionRegistersToolsAndRoutesCalls(t *testing.T) {
 		t.Errorf("first spec = %+v, want the grep function", started.DynamicTools[0])
 	}
 	group := started.DynamicTools[1]
-	if group.Type != "namespace" || group.Name != "db" {
-		t.Errorf("second spec = %+v, want the db namespace", group)
+	if group.Type != "function" || group.Name != "db__query" {
+		t.Errorf("second spec = %+v, want the flattened db__query function", group)
 	}
-	if group.Description != "Inspect the application database" {
-		t.Errorf("group description = %q; it must be the group's own, not a tool's",
-			group.Description)
-	}
-	if len(group.Tools) != 1 || group.Tools[0].Name != "query" {
-		t.Errorf("group tools = %+v, want [query]", group.Tools)
+	if group.Description != "Run a query" {
+		t.Errorf("flattened spec description = %q, want the tool's own", group.Description)
 	}
 
 	// Registering tools must enable the experimental capability, or the server
@@ -216,18 +212,34 @@ func TestSessionRegistersToolsAndRoutesCalls(t *testing.T) {
 	})
 	assertToolSuccess(t, srv.waitForClientResponse(), "top ran")
 
-	// A namespaced call routes to the tool inside that group.
+	// A namespaced call still routes: threads resumed from a rollout recorded
+	// before the flat-name switch address grouped tools as (namespace, tool).
 	srv.request(2, protocol.ServerMethodItemToolCall, map[string]any{
 		"threadId": "thr_1", "turnId": "turn_1", "callId": "call_b",
 		"namespace": "db", "tool": "query", "arguments": map[string]any{"pattern": "beta"},
 	})
 	assertToolSuccess(t, srv.waitForClientResponse(), "db ran")
 
+	// The flat wire shape — the one thread/start now advertises — routes to the
+	// same tool.
+	srv.request(3, protocol.ServerMethodItemToolCall, map[string]any{
+		"threadId": "thr_1", "turnId": "turn_1", "callId": "call_c",
+		"tool": "db__query", "arguments": map[string]any{"pattern": "gamma"},
+	})
+	assertToolSuccess(t, srv.waitForClientResponse(), "db ran")
+
 	mu.Lock()
 	defer mu.Unlock()
-	want := []string{"top:alpha:call_a", "db:beta:call_b"}
-	if len(calledAs) != 2 || calledAs[0] != want[0] || calledAs[1] != want[1] {
+	want := []string{"top:alpha:call_a", "db:beta:call_b", "db:gamma:call_c"}
+	if len(calledAs) != len(want) {
 		t.Errorf("handlers saw %v, want %v", calledAs, want)
+	} else {
+		for i := range want {
+			if calledAs[i] != want[i] {
+				t.Errorf("handlers saw %v, want %v", calledAs, want)
+				break
+			}
+		}
 	}
 }
 

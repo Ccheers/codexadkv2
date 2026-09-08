@@ -55,24 +55,26 @@ type DynamicTool interface {
 
 // ToolGroup is a set of related tools presented to the model under one name.
 //
-// Grouping exists for progressive disclosure: the model reads the group's
-// Description first to decide whether the area is relevant, and only then looks
-// at the individual tools' schemas. That makes Description load-bearing rather
-// than decorative, which is why it belongs to the group and cannot be derived
-// from the tools inside it.
+// A group's tools are flattened onto the wire as "<group>__<tool>" function
+// specs rather than a codex namespace: two-level (namespace, tool) addressing
+// depends on every hop forwarding the namespace faithfully, and a call that
+// loses it is answered "unsupported call" against the default namespace. The
+// flat name carries its full address in the name itself.
 type ToolGroup struct {
-	// Name is the namespace the model addresses the group by.
+	// Name is the prefix the group's tools are addressed by: a tool "query" in
+	// group "db" is called "db__query".
 	Name string
 
-	// Description is the group's own description, and carries the whole weight of
-	// the first hop in progressive disclosure. Describe the area the group covers,
-	// not the individual tools.
+	// Description is the group's own description. For defer-loaded groups it is
+	// the model's only upfront map of the group (rendered into the developer
+	// instructions); for eager groups it no longer reaches the wire, but stays
+	// required so the group remains documented at the assembly site.
 	Description string
 
 	// ToolDeferLoading mark the tool use deferLoading
 	ToolDeferLoading bool
 
-	// Tools are the functions nested under this group.
+	// Tools are the functions in this group.
 	Tools []DynamicTool
 }
 
@@ -184,7 +186,7 @@ func deferLoadingInstructions(groups []ToolGroup) string {
 		}
 		b.WriteString(fmt.Sprintf("### %s\n%s\n", group.Name, group.Description))
 		for _, tool := range group.Tools {
-			b.WriteString(fmt.Sprintf("- %s__%s\n", group.Name, tool.Name()))
+			b.WriteString(fmt.Sprintf("- %s\n", FlatToolName(group.Name, tool.Name())))
 		}
 	}
 	if b.Len() == 0 {
@@ -205,13 +207,19 @@ func appendDeveloperInstructions(existing *string, block string) *string {
 	return &joined
 }
 
-// toolKey identifies a tool for dispatch. A tool inside a group is addressed by
-// namespace and name together, since two groups may each define a "query" tool.
-func toolKey(namespace, name string) string {
+// defaultFunctionNamespace is codex-rs's DEFAULT_FUNCTION_NAMESPACE: calls to
+// flat function tools may arrive carrying it; dispatch normalizes it away.
+const defaultFunctionNamespace = "functions"
+
+// FlatToolName renders the wire name and dispatch key of a tool: top-level
+// tools use their bare name; a grouped tool is flattened to "group__tool" (the
+// same address the defer-loading instructions show the model). Two groups may
+// each define a "query" tool without colliding, since the group is in the name.
+func FlatToolName(namespace, name string) string {
 	if namespace == "" {
 		return name
 	}
-	return namespace + "\x00" + name
+	return namespace + "__" + name
 }
 
 // toolRegistry maps dispatch keys to tools and holds the spec sent at
@@ -241,7 +249,7 @@ func buildToolRegistry(singles []DynamicTool, groups []ToolGroup, guard ToolResu
 		if tool.Name() == "" {
 			return fmt.Errorf("codex: tool with an empty name registered under namespace %q", namespace)
 		}
-		key := toolKey(namespace, tool.Name())
+		key := FlatToolName(namespace, tool.Name())
 		if _, dup := reg.tools[key]; dup {
 			if namespace == "" {
 				return fmt.Errorf("codex: duplicate tool %q", tool.Name())
@@ -288,7 +296,6 @@ func buildToolRegistry(singles []DynamicTool, groups []ToolGroup, guard ToolResu
 			return nil, fmt.Errorf("codex: tool group %q has no tools", group.Name)
 		}
 
-		nested := make([]*protocol.DynamicToolNamespaceTool, 0, len(group.Tools))
 		for _, tool := range group.Tools {
 			if err := add(group.Name, tool); err != nil {
 				return nil, err
@@ -297,22 +304,15 @@ func buildToolRegistry(singles []DynamicTool, groups []ToolGroup, guard ToolResu
 			if err != nil {
 				return nil, err
 			}
-			fn := protocol.NewDynamicToolNamespaceToolFunction(
-				protocol.DynamicToolNamespaceToolFunctionPayload{
-					Name:         tool.Name(),
-					Description:  tool.Description(),
-					InputSchema:  schema,
-					DeferLoading: &group.ToolDeferLoading,
-				})
-			nested = append(nested, &fn)
+			deferLoading := group.ToolDeferLoading
+			spec := protocol.NewDynamicToolSpecFunction(protocol.DynamicToolSpecFunctionPayload{
+				Name:         FlatToolName(group.Name, tool.Name()),
+				Description:  tool.Description(),
+				InputSchema:  schema,
+				DeferLoading: &deferLoading,
+			})
+			reg.specs = append(reg.specs, &spec)
 		}
-
-		spec := protocol.NewDynamicToolSpecNamespace(protocol.DynamicToolSpecNamespacePayload{
-			Name:        group.Name,
-			Description: group.Description,
-			Tools:       nested,
-		})
-		reg.specs = append(reg.specs, &spec)
 	}
 	return reg, nil
 }
@@ -329,12 +329,12 @@ func marshalSchema(tool DynamicTool) (json.RawMessage, error) {
 	return raw, nil
 }
 
-// lookup resolves a tool call to its handler.
-func (r *toolRegistry) lookup(namespace, name string) DynamicTool {
+// lookup resolves a flat tool name to its handler.
+func (r *toolRegistry) lookup(name string) DynamicTool {
 	if r == nil {
 		return nil
 	}
-	return r.tools[toolKey(namespace, name)]
+	return r.tools[name]
 }
 
 // dispatchToolCall runs the tool a call names and shapes the protocol response.
@@ -342,13 +342,8 @@ func (r *toolRegistry) dispatchToolCall(
 	ctx context.Context,
 	p *protocol.DynamicToolCallParams,
 ) *protocol.DynamicToolCallResponse {
-	namespace := ""
-	if p.Namespace != nil {
-		namespace = *p.Namespace
-	}
-
-	tool := r.lookup(namespace, p.Tool)
-	name := qualifiedToolName(namespace, p.Tool)
+	name := FlatToolName(CalledNamespace(p.Namespace), p.Tool)
+	tool := r.lookup(name)
 	if tool == nil {
 		// Answer rather than error out: the turn is blocked on a reply, and telling
 		// the model the tool does not exist lets it recover.
@@ -365,11 +360,17 @@ func (r *toolRegistry) dispatchToolCall(
 	return successfulToolCall(r.guard.Apply(name, content))
 }
 
-func qualifiedToolName(namespace, name string) string {
-	if namespace == "" {
-		return name
+// CalledNamespace normalizes the namespace a tool call arrives with. Threads
+// resumed from a rollout recorded before the flat-name switch still address
+// grouped tools as (namespace, tool); folding that into "namespace__tool" via
+// FlatToolName lets one registry answer both wire shapes. Callers that keep
+// their own dispatch table (a forked thread's registry, say) should normalize
+// with this too, so both tables key the same way.
+func CalledNamespace(namespace *string) string {
+	if namespace == nil || *namespace == defaultFunctionNamespace {
+		return ""
 	}
-	return namespace + "." + name
+	return *namespace
 }
 
 func successfulToolCall(text string) *protocol.DynamicToolCallResponse {
