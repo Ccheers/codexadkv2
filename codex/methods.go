@@ -251,3 +251,21 @@ func (c *Client) FSUnwatch(ctx context.Context, params protocol.FsUnwatchParams)
 	var out protocol.FsUnwatchResponse
 	return c.conn.Call(ctx, protocol.MethodFsUnwatch, params, &out)
 }
+
+// SkillsSetExtraRoots sets additional roots scanned for skills
+// (skills/extraRoots/set).
+//
+// By default codex only looks for skills under the cwd and $CODEX_HOME; this
+// lets a caller register extra skill roots instead of placing skill files
+// inside the directories codex already scans. It is an app-server-scoped
+// setting: with one app-server per session, it is effectively that session's
+// skill root.
+func (c *Client) SkillsSetExtraRoots(ctx context.Context, roots []string) error {
+	paths := make([]protocol.AbsolutePathBuf, 0, len(roots))
+	for _, r := range roots {
+		paths = append(paths, protocol.AbsolutePathBuf(r))
+	}
+	var out protocol.SkillsExtraRootsSetResponse
+	return c.conn.Call(ctx, protocol.MethodSkillsExtraRootsSet,
+		protocol.SkillsExtraRootsSetParams{ExtraRoots: paths}, &out)
+}
