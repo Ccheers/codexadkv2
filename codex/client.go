@@ -140,6 +140,10 @@ func (c *Client) MainThread() *Thread {
 // rejected handshake is reported here rather than surfacing later as a
 // confusing failure on the first real call.
 //
+// 启动是**进程内串行**的：同一时刻只有一个 app-server 在做「spawn + 握手」，因为这段
+// 窗口里它们会同时对同一个 CODEX_HOME 做状态库的首次初始化（见 startupGate）。
+// 握手失败返回 *StartupError（可判别的「子进程没起来」）。
+//
 // The caller must Close the Client to release the child process.
 func New(ctx context.Context, opts ...Option) (*Client, error) {
 	cfg := defaultOptions()
@@ -149,7 +153,13 @@ func New(ctx context.Context, opts ...Option) (*Client, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
+	// 启动串行化：spawn + 握手这段窗口里，多个 app-server 会同时对同一个 CODEX_HOME 做
+	// 状态库的首次初始化，而这件事没有跨进程互斥（见 startupGate）。
+	return withStartupGate(ctx, func() (*Client, error) { return newUnserialized(ctx, cfg) })
+}
 
+// newUnserialized 是 New 的闸门内部分：spawn 子进程、建连接、过握手。失败不留下子进程。
+func newUnserialized(ctx context.Context, cfg options) (*Client, error) {
 	c := &Client{opts: cfg, serveErr: make(chan error, 1)}
 	c.dispatch = newDispatcher(cfg.handler, cfg.logger, cfg.notificationBuffer)
 
@@ -207,13 +217,13 @@ func (c *Client) handshake(ctx context.Context) error {
 
 	if err := c.conn.Call(ctx, protocol.MethodInitialize, params, &c.initResult); err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
-			return fmt.Errorf("codex: initialize timed out after %s: %w%s",
-				c.opts.handshakeTimeout, err, c.stderrHint())
+			return &StartupError{Err: fmt.Errorf("codex: initialize timed out after %s: %w%s",
+				c.opts.handshakeTimeout, err, c.stderrHint())}
 		}
-		return fmt.Errorf("codex: initialize failed: %w%s", err, c.stderrHint())
+		return &StartupError{Err: fmt.Errorf("codex: initialize failed: %w%s", err, c.stderrHint())}
 	}
 	if err := c.conn.Notify(methodInitialized, struct{}{}); err != nil {
-		return fmt.Errorf("codex: sending initialized: %w", err)
+		return &StartupError{Err: fmt.Errorf("codex: sending initialized: %w", err)}
 	}
 	return nil
 }

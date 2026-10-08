@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -59,6 +60,47 @@ func newRealClient(t *testing.T, opts ...codex.Option) *codex.Client {
 		}
 	})
 	return c
+}
+
+// TestRealConcurrentStartupOnFreshHome 是启动串行化的真实回归：8 个 app-server 同时起在
+// 一个**全新**的 CODEX_HOME 上（每个都得在这里首次建状态库、跑迁移、做回填）。
+//
+// 没有串行化时实测 8 个里有 3~7 个以 `failed to initialize sqlite state runtime under
+// <home>: failed to initialize state runtime at <home>` 退出——sqlx 的 SQLite migrator
+// 没有跨进程互斥，而 codex 自 #22580 起「状态库打不开就退出进程」。冷启动窗口正是这里，
+// 所以这条用例必须用空目录：拿已初始化过的 CODEX_HOME 跑，怎么并发都不会失败。
+func TestRealConcurrentStartupOnFreshHome(t *testing.T) {
+	requireCodex(t)
+	home := t.TempDir()
+	const clients = 8
+
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
+
+	errs := make([]error, clients)
+	var wg sync.WaitGroup
+	for i := range errs {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			c, err := codex.New(ctx,
+				codex.WithClientInfo("codex-go-sdk-tests", "Codex Go SDK integration tests", "0.1.0"),
+				codex.WithEnv(append(os.Environ(), "CODEX_HOME="+home)),
+			)
+			if err != nil {
+				errs[i] = err
+				return
+			}
+			errs[i] = c.Close()
+		}(i)
+	}
+	wg.Wait()
+
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("并发启动 %d 个 app-server 时第 %d 个失败（启动没被串行化？）: %v", clients, i, err)
+		}
+	}
 }
 
 // TestRealHandshake is the core drift detector: it proves the committed
