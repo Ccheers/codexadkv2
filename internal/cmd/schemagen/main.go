@@ -180,6 +180,8 @@ var rawTypes = map[string]bool{
 	"FunctionCallOutputBody":               true,
 	"ThreadListCwdFilter":                  true,
 	"NullableGetAccountTokenUsageParams":   true,
+	"NullableGetAccountRateLimitsParams":   true,
+	"ThreadItemsListCursor":                true,
 }
 
 // skipTypes are the umbrella unions. Dispatch is keyed on method strings
@@ -219,6 +221,10 @@ var triStateFields = map[string]bool{
 	// which is why nothing caught them sooner.
 	"ThreadSettingsUpdateParams.serviceTier": true,
 	"ThreadRealtimeStartParams.prompt":       true,
+
+	// Added with the 0.163 schema: TurnSettingsUpdateParams is a new type and
+	// its serviceTier is Option<Option<String>> like the other service tiers.
+	"TurnSettingsUpdateParams.serviceTier": true,
 }
 
 func classify(name string, s *Schema) Def {

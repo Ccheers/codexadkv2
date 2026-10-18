@@ -262,7 +262,8 @@ func (g *generator) internalVariants(name string, d Def) []unionVariant {
 		if v.hasType("null") {
 			continue
 		}
-		p, ok := v.Properties[d.Tag]
+		merged := mergeVariantAlternatives(v)
+		p, ok := merged.Properties[d.Tag]
 		if !ok || len(p.Enum) != 1 {
 			continue
 		}
@@ -275,7 +276,7 @@ func (g *generator) internalVariants(name string, d Def) []unionVariant {
 		}
 		// Does the variant carry anything beyond the tag?
 		extra := false
-		for k := range v.Properties {
+		for k := range merged.Properties {
 			if k != d.Tag {
 				extra = true
 				break
@@ -285,11 +286,12 @@ func (g *generator) internalVariants(name string, d Def) []unionVariant {
 			uv.Payload = variantTypeName(goName, tag)
 			uv.Inline = true
 			// The payload struct must not re-declare the tag field.
-			uv.Schema = withoutProperty(v, d.Tag)
+			uv.Schema = withoutProperty(merged, d.Tag)
 		}
 		out = append(out, uv)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Tag < out[j].Tag })
+	uniqueVariantGoNames(goName, out)
 	return out
 }
 
@@ -459,7 +461,67 @@ func (g *generator) externalVariants(name string, d Def) (bare, payloads []union
 	}
 	sort.SliceStable(bare, func(i, j int) bool { return bare[i].Tag < bare[j].Tag })
 	sort.SliceStable(payloads, func(i, j int) bool { return payloads[i].Tag < payloads[j].Tag })
+	uniqueVariantGoNames(goName, bare, payloads)
 	return bare, payloads
+}
+
+// uniqueVariantGoNames makes generated identifier fragments unique within one
+// union. Some wire tags differ only by punctuation or case ("openai/form" vs
+// "openaiForm") and collapse to the same Go name; without a suffix the emitted
+// constants, fields, and methods collide. Groups share one namespace because
+// bare and payload variants are emitted into the same const block.
+func uniqueVariantGoNames(unionName string, groups ...[]unionVariant) {
+	used := make(map[string]bool)
+	for _, group := range groups {
+		for i := range group {
+			base := group[i].GoName
+			name := base
+			for n := 2; used[name]; n++ {
+				name = fmt.Sprintf("%s%d", base, n)
+			}
+			used[name] = true
+			group[i].GoName = name
+			if group[i].Inline {
+				group[i].Payload = unionName + name + "Payload"
+			}
+		}
+	}
+}
+
+// mergeVariantAlternatives flattens an untagged union embedded inside one arm
+// of an internally-tagged union. 0.163's image variants are shaped as
+// `{type: "image", anyOf: [{url}, {fileId}], detail}`; without merging, the
+// generated payload silently loses the url/fileId fields entirely.
+//
+// The alternative arms are mutually exclusive, so their properties are added
+// as optional fields and their `required` lists are not copied. The server
+// still enforces that exactly one alternative is present.
+func mergeVariantAlternatives(v *Schema) *Schema {
+	alts := v.AnyOf
+	if len(alts) == 0 {
+		alts = v.OneOf
+	}
+	if len(alts) == 0 {
+		return v
+	}
+	out := *v
+	out.AnyOf = nil
+	out.OneOf = nil
+	out.Properties = make(map[string]*Schema, len(v.Properties))
+	for k, p := range v.Properties {
+		out.Properties[k] = p
+	}
+	for _, alt := range alts {
+		if alt == nil {
+			continue
+		}
+		for k, p := range alt.Properties {
+			if _, exists := out.Properties[k]; !exists {
+				out.Properties[k] = p
+			}
+		}
+	}
+	return &out
 }
 
 // withoutProperty returns a copy of s with one property removed, so a variant

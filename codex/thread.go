@@ -387,7 +387,7 @@ func TextInput(text string) *protocol.UserInput {
 
 // ImageInput builds an input item referencing a remote image by URL.
 func ImageInput(url string) *protocol.UserInput {
-	in := protocol.NewUserInputImage(protocol.UserInputImagePayload{URL: url})
+	in := protocol.NewUserInputImage(protocol.UserInputImagePayload{URL: &url})
 	return &in
 }
 

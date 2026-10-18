@@ -57,12 +57,18 @@ var resultOverrides = map[string]string{
 	"app/installed":                            "AppsInstalledResponse",
 	"mcpServerStatus/list":                     "ListMcpServerStatusResponse",
 
+	// Stable methods that take no params, so their result type cannot be derived.
+	"account/gatewayOAuth/cancel": "GatewayOAuthCancelResponse",
+	"account/gatewayOAuth/login":  "GatewayOAuthLoginResponse",
+	"account/gatewayOAuth/read":   "GatewayOAuthReadResponse",
+
 	// Experimental methods (present only with --experimental) whose result type
 	// cannot be derived because they take no params.
 	"memory/reset":              "MemoryResetResponse",
 	"remoteControl/status/read": "RemoteControlStatusReadResponse",
 	"remoteControl/enable":      "RemoteControlEnableResponse",
 	"remoteControl/disable":     "RemoteControlDisableResponse",
+	"rollout/compress":          "RolloutCompressResponse",
 }
 
 // emptyResults are methods that answer with an empty object. They have no
