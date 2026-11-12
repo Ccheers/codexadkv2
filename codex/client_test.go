@@ -1151,3 +1151,36 @@ func TestSteerCurrentTurn(t *testing.T) {
 		t.Error("steering after the turn ended succeeded, want an error")
 	}
 }
+
+func TestClientThreadRevert(t *testing.T) {
+	srv := newFakeServer(t)
+	srv.handle(protocol.MethodThreadRevert, func(_ json.RawMessage, raw json.RawMessage) (any, map[string]any) {
+		var p protocol.ThreadRevertParams
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, map[string]any{"code": -32602, "message": err.Error()}
+		}
+		if p.ThreadID != "thr_42" || p.BeforeTurnID != "turn_3" {
+			t.Errorf("ThreadRevertParams = %+v, want threadId=thr_42 beforeTurnId=turn_3", p)
+		}
+		return protocol.ThreadRevertResponse{
+			Thread: &protocol.Thread{ID: p.ThreadID},
+		}, nil
+	})
+
+	cli, err := codex.New(context.Background(), codex.WithTransport(srv))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { _ = cli.Close() })
+
+	res, err := cli.ThreadRevert(context.Background(), protocol.ThreadRevertParams{
+		ThreadID:     "thr_42",
+		BeforeTurnID: "turn_3",
+	})
+	if err != nil {
+		t.Fatalf("ThreadRevert: %v", err)
+	}
+	if res.Thread == nil || res.Thread.ID != "thr_42" {
+		t.Fatalf("ThreadRevert response thread = %+v, want ID thr_42", res.Thread)
+	}
+}

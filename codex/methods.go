@@ -43,6 +43,17 @@ func (c *Client) ThreadFork(ctx context.Context, params protocol.ThreadForkParam
 	return &out, nil
 }
 
+// ThreadRevert replaces a paginated thread's persisted conversation history with
+// the prefix strictly before BeforeTurnID (excluding BeforeTurnID and all later turns).
+// It does not revert workspace file changes.
+func (c *Client) ThreadRevert(ctx context.Context, params protocol.ThreadRevertParams) (*protocol.ThreadRevertResponse, error) {
+	var out protocol.ThreadRevertResponse
+	if err := c.conn.Call(ctx, protocol.MethodThreadRevert, params, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // ThreadRead reads a stored thread without resuming it or subscribing to its
 // events. Set IncludeTurns to get the full turn history.
 func (c *Client) ThreadRead(ctx context.Context, params protocol.ThreadReadParams) (*protocol.ThreadReadResponse, error) {
