@@ -77,7 +77,7 @@ func loadExperimental(dir string) (*Experimental, error) {
 	}
 
 	// Verify the additive-only property the generator relies on, rather than
-	// trusting it. It held for codex-cli 0.163.0 but is not documented as a
+	// trusting it. It held for codex-cli 0.166.0 but is not documented as a
 	// guarantee, so a future version that removes or reshapes something must
 	// fail the build instead of silently generating wrong types.
 	var regressions []string

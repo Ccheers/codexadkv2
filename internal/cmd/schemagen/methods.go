@@ -64,6 +64,7 @@ var resultOverrides = map[string]string{
 
 	// Experimental methods (present only with --experimental) whose result type
 	// cannot be derived because they take no params.
+	"accountSession/list":       "AccountSessionsResponse",
 	"memory/reset":              "MemoryResetResponse",
 	"remoteControl/status/read": "RemoteControlStatusReadResponse",
 	"remoteControl/enable":      "RemoteControlEnableResponse",
