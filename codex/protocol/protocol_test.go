@@ -261,6 +261,53 @@ func TestNotificationParamsCoversEveryMethod(t *testing.T) {
 
 func ptr[T any](v T) *T { return &v }
 
+func TestDynamicToolCallResponseWireVariants(t *testing.T) {
+	var p protocol.DynamicToolCallResponse
+	for _, tc := range []struct {
+		wire  string
+		check func() bool
+	}{
+		{`{"contentItems":[],"success":true}`, func() bool { return p.ContentItems != nil && p.ContentItems.Success }},
+		{`{"structuredContent":null,"success":true}`, func() bool {
+			return p.StructuredContent != nil && string(p.StructuredContent.StructuredContent) == "null"
+		}},
+		{`{"errorMessage":"failed","success":false}`, func() bool { return p.ErrorMessage != nil && p.ErrorMessage.ErrorMessage == "failed" }},
+		{`{"futurePayload":{"id":1},"success":true}`, func() bool { return len(p.Raw) > 0 }},
+	} {
+		if err := json.Unmarshal([]byte(tc.wire), &p); err != nil || !tc.check() {
+			t.Fatalf("decode %s: %+v, %v", tc.wire, p, err)
+		}
+		assertJSONEqual(t, p, tc.wire)
+	}
+	if err := json.Unmarshal([]byte(`{"contentItems":[],"structuredContent":null,"success":true}`), &p); err == nil {
+		t.Error("accepted a reply with two payloads")
+	}
+	p = protocol.DynamicToolCallResponse{
+		ContentItems: &protocol.DynamicToolCallContentItems{},
+		ErrorMessage: &protocol.DynamicToolCallResponseErrorMessagePayload{},
+	}
+	if _, err := json.Marshal(p); err == nil {
+		t.Error("encoded a reply with two payloads")
+	}
+	p.ContentItems = nil
+	p.ErrorMessage.Success = true
+	if _, err := json.Marshal(p); err == nil {
+		t.Error("encoded an errorMessage with success=true")
+	}
+}
+
+func TestGuardianRootEvidenceMessageRole(t *testing.T) {
+	var p protocol.GuardianRootEvidenceMessage
+	const wire = `{"role":"user","text":"message"}`
+	if err := json.Unmarshal([]byte(wire), &p); err != nil {
+		t.Fatal(err)
+	}
+	if user, ok := p.AsUser(); !ok || user.Text != "message" {
+		t.Fatalf("wrong role payload: %+v", p)
+	}
+	assertJSONEqual(t, p, wire)
+}
+
 func assertJSONEqual(t *testing.T, v any, want string) {
 	t.Helper()
 	got, err := json.Marshal(v)

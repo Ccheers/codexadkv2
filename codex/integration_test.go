@@ -192,13 +192,10 @@ func TestRealExperimentalRejectedWithoutOptIn(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	var out map[string]any
-	err := c.Call(ctx, "thread/turns/list", map[string]any{
-		"threadId": "thr_does_not_exist",
-	}, &out)
-	if err == nil {
-		t.Error("an experimental method succeeded without the experimentalApi capability")
-		return
+	var out protocol.ThreadSearchResponse
+	err := c.Call(ctx, protocol.MethodThreadSearchStream, protocol.NewThreadSearchParams("sdk-probe"), &out)
+	if err == nil || !strings.Contains(err.Error(), "experimentalApi") {
+		t.Fatalf("expected experimentalApi capability rejection, got %v", err)
 	}
 	t.Logf("experimental method correctly rejected: %v", err)
 }

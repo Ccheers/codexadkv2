@@ -377,8 +377,10 @@ func successfulToolCall(text string) *protocol.DynamicToolCallResponse {
 	item := protocol.NewDynamicToolCallOutputContentItemInputText(
 		protocol.DynamicToolCallOutputContentItemInputTextPayload{Text: text})
 	return &protocol.DynamicToolCallResponse{
-		Success:      true,
-		ContentItems: []*protocol.DynamicToolCallOutputContentItem{&item},
+		ContentItems: &protocol.DynamicToolCallContentItems{
+			Success:      true,
+			ContentItems: []*protocol.DynamicToolCallOutputContentItem{&item},
+		},
 	}
 }
 
@@ -388,7 +390,9 @@ func failedToolCall(reason string) *protocol.DynamicToolCallResponse {
 	item := protocol.NewDynamicToolCallOutputContentItemInputText(
 		protocol.DynamicToolCallOutputContentItemInputTextPayload{Text: reason})
 	return &protocol.DynamicToolCallResponse{
-		Success:      false,
-		ContentItems: []*protocol.DynamicToolCallOutputContentItem{&item},
+		ContentItems: &protocol.DynamicToolCallContentItems{
+			Success:      false,
+			ContentItems: []*protocol.DynamicToolCallOutputContentItem{&item},
+		},
 	}
 }
