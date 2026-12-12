@@ -357,8 +357,10 @@ func TestExplicitToolHandlerTakesPrecedence(t *testing.T) {
 				item := protocol.NewDynamicToolCallOutputContentItemInputText(
 					protocol.DynamicToolCallOutputContentItemInputTextPayload{Text: "handler"})
 				return &protocol.DynamicToolCallResponse{
-					Success:      true,
-					ContentItems: []*protocol.DynamicToolCallOutputContentItem{&item},
+					ContentItems: &protocol.DynamicToolCallContentItems{
+						Success:      true,
+						ContentItems: []*protocol.DynamicToolCallOutputContentItem{&item},
+					},
 				}, nil
 			},
 		}),

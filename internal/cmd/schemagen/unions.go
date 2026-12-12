@@ -37,8 +37,80 @@ func (g *generator) emitUnions(b *bytes.Buffer, names []string) error {
 			g.emitInternallyTagged(b, name, d)
 		case KindExtTagged:
 			g.emitExternallyTagged(b, name, d)
+		case KindFieldUnion:
+			if err := g.emitFieldUnion(b, name, d.Schema); err != nil {
+				return err
+			}
 		}
 	}
+	return nil
+}
+
+// Dynamic tool replies have no tag value: oneOf selects a field and anyOf
+// describes the complete top-level object for that field (not a nested payload).
+func (g *generator) emitFieldUnion(b *bytes.Buffer, name string, s *Schema) error {
+	if len(s.OneOf) != len(s.AnyOf) {
+		return fmt.Errorf("%s: field selector and payload counts differ", name)
+	}
+	var variants []unionVariant
+	for _, choice := range s.OneOf {
+		if len(choice.Required) != 1 {
+			return fmt.Errorf("%s: expected one field per selector", name)
+		}
+		key := choice.Required[0]
+		v := unionVariant{Tag: key, GoName: goIdent(key)}
+		for _, arm := range s.AnyOf {
+			payload := name + v.GoName + "Payload"
+			inline := arm.Ref == ""
+			if !inline {
+				payload = refName(arm.Ref)
+				arm = g.defs[payload].Schema
+			}
+			if arm == nil || arm.Properties[key] == nil {
+				continue
+			}
+			if v.Schema != nil {
+				return fmt.Errorf("%s: ambiguous payload for field %s", name, key)
+			}
+			v.Payload, v.Schema, v.Inline = payload, arm, inline
+		}
+		if v.Schema == nil {
+			return fmt.Errorf("%s: no payload for field %s", name, key)
+		}
+		variants = append(variants, v)
+	}
+	writeDoc(b, s.Description)
+	fmt.Fprintf(b, "// Set one payload; Raw preserves an unrecognized variant.\ntype %s struct {\n", name)
+	for _, v := range variants {
+		fmt.Fprintf(b, "%s *%s `json:\"-\"`\n", v.GoName, v.Payload)
+	}
+	b.WriteString("Raw json.RawMessage `json:\"-\"`\n}\n\n")
+	for _, v := range variants {
+		if v.Inline {
+			g.emitStruct(b, v.Payload, v.Payload, Def{Schema: v.Schema})
+		}
+	}
+	fmt.Fprintf(b, "func (u *%s) UnmarshalJSON(data []byte) error {\n", name)
+	b.WriteString("var fields map[string]json.RawMessage\nif err := json.Unmarshal(data, &fields); err != nil { return err }\n")
+	fmt.Fprintf(b, "var next %s\nvar dst any\n", name)
+	for _, v := range variants {
+		fmt.Fprintf(b, "if _, ok := fields[%q]; ok { if dst != nil { return fmt.Errorf(%q) }; dst = &next.%s }\n",
+			v.Tag, name+": multiple payloads", v.GoName)
+	}
+	b.WriteString("if dst == nil { next.Raw = append(json.RawMessage(nil), data...) } else if err := json.Unmarshal(data, dst); err != nil { return err }\n*u = next\nreturn nil\n}\n\n")
+	fmt.Fprintf(b, "func (u %s) MarshalJSON() ([]byte,error) { var payload any\n", name)
+	for _, v := range variants {
+		fmt.Fprintf(b, "if u.%s != nil {\nif payload != nil { return nil, fmt.Errorf(%q) }\n", v.GoName, name+": multiple payloads")
+		for _, key := range sortedKeys(v.Schema.Properties) {
+			p := v.Schema.Properties[key]
+			if p.hasType("boolean") && len(p.Const) != 0 {
+				fmt.Fprintf(b, "if u.%s.%s != %s { return nil, fmt.Errorf(%q) }\n", v.GoName, goIdent(key),
+					p.Const, name+": "+v.Tag+" requires "+key+"="+string(p.Const))
+			}
+		}
+		fmt.Fprintf(b, "payload = u.%s\n}\n", v.GoName)
+	}
+	fmt.Fprintf(b, "if payload == nil { if len(u.Raw) != 0 { return u.Raw,nil }; return nil,fmt.Errorf(%q) }\nreturn json.Marshal(payload)\n}\n\n", name+": missing payload")
 	return nil
 }
 

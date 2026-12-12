@@ -34,6 +34,7 @@ type Schema struct {
 	AdditionalProperties json.RawMessage    `json:"additionalProperties"`
 	Definitions          map[string]*Schema `json:"definitions"`
 	Default              json.RawMessage    `json:"default"`
+	Const                json.RawMessage    `json:"const"`
 
 	// AlwaysValid is set when the schema was the bare boolean `true`, meaning
 	// any value is accepted. Such properties become json.RawMessage.
@@ -139,9 +140,10 @@ const (
 	KindEnum               // a bare string enum
 	KindAliasString
 	KindAliasNumber
-	KindIntTagged // {"type":"a",...} | {"type":"b",...} — discriminated on a tag field
-	KindExtTagged // "bare" | {"variant":{...}} — serde external tagging
-	KindRaw       // anything we deliberately do not model
+	KindIntTagged  // {"type":"a",...} | {"type":"b",...} — discriminated on a tag field
+	KindExtTagged  // "bare" | {"variant":{...}} — serde external tagging
+	KindFieldUnion // oneOf selects an anyOf object by the presence of a required property
+	KindRaw        // anything we deliberately do not model
 )
 
 // Def is one classified schema definition.
@@ -155,33 +157,36 @@ type Def struct {
 // tagFields are the discriminant names used by internally-tagged unions. "type"
 // dominates, but "kind" (FileSystemSpecialPath) and "mode"
 // (McpServerElicitationRequestParams) also occur.
-var tagFields = []string{"type", "kind", "mode"}
+var tagFields = []string{"type", "kind", "mode", "role"}
 
 // rawTypes are modelled as json.RawMessage rather than generated. The
 // McpElicitation* family is a four-level-deep untagged union disambiguated only
 // by structural inspection; JsonValue is genuinely recursive; the JSONRPC*
 // envelope types are owned by internal/jsonrpc.
 var rawTypes = map[string]bool{
-	"JsonValue":                            true,
-	"JSONRPCMessage":                       true,
-	"JSONRPCRequest":                       true,
-	"JSONRPCResponse":                      true,
-	"JSONRPCNotification":                  true,
-	"JSONRPCError":                         true,
-	"JSONRPCErrorError":                    true,
-	"McpElicitationPrimitiveSchema":        true,
-	"McpElicitationEnumSchema":             true,
-	"McpElicitationSingleSelectEnumSchema": true,
-	"McpElicitationMultiSelectEnumSchema":  true,
-	"ResourceContent":                      true,
-	"HookMetadata":                         true,
-	"RequestId":                            true,
-	"ForcedChatgptWorkspaceIds":            true,
-	"FunctionCallOutputBody":               true,
-	"ThreadListCwdFilter":                  true,
-	"NullableGetAccountTokenUsageParams":   true,
-	"NullableGetAccountRateLimitsParams":   true,
-	"ThreadItemsListCursor":                true,
+	"JsonValue":                              true,
+	"JSONRPCMessage":                         true,
+	"JSONRPCRequest":                         true,
+	"JSONRPCResponse":                        true,
+	"JSONRPCNotification":                    true,
+	"JSONRPCError":                           true,
+	"JSONRPCErrorError":                      true,
+	"McpElicitationPrimitiveSchema":          true,
+	"McpElicitationEnumSchema":               true,
+	"McpElicitationSingleSelectEnumSchema":   true,
+	"McpElicitationMultiSelectEnumSchema":    true,
+	"ResourceContent":                        true,
+	"HookMetadata":                           true,
+	"RequestId":                              true,
+	"ForcedChatgptWorkspaceIds":              true,
+	"FunctionCallOutputBody":                 true,
+	"ThreadListCwdFilter":                    true,
+	"NullableGetAccountTokenUsageParams":     true,
+	"NullableGetAccountRateLimitsParams":     true,
+	"NullableAccountVoiceSettingsReadParams": true,
+	"NullableGatewayOAuthLoginParams":        true,
+	"NullableGatewayOAuthReadParams":         true,
+	"ThreadItemsListCursor":                  true,
 }
 
 // skipTypes are the umbrella unions. Dispatch is keyed on method strings
@@ -238,6 +243,8 @@ func classify(name string, s *Schema) Def {
 		d.Kind = KindAliasString
 	case s.hasType("integer") || s.hasType("number"):
 		d.Kind = KindAliasNumber
+	case len(s.OneOf) > 0 && len(s.AnyOf) > 0:
+		d.Kind = KindFieldUnion
 	case len(s.OneOf) > 0 || len(s.AnyOf) > 0:
 		variants := s.OneOf
 		if len(variants) == 0 {

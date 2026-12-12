@@ -30,7 +30,7 @@ A Go client for the Codex app-server JSON-RPC 2.0 protocol. It spawns
 streamed items, approvals, and dynamic tools.
 
 Scale: **9,384 hand-written lines, 35,129 generated, 81 tests + 13 examples.**
-Built against **codex-cli 0.166.0** (`internal/schemas/VERSION`).
+Built against **codex-cli 0.177.3** (`internal/schemas/VERSION`).
 
 ## Layout
 

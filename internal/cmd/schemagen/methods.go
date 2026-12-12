@@ -50,6 +50,8 @@ var resultOverrides = map[string]string{
 	"account/usage/read":                       "GetAccountTokenUsageResponse",
 	"account/workspaceMessages/read":           "GetWorkspaceMessagesResponse",
 	"account/read":                             "GetAccountResponse",
+	"account/securitySetup/read":               "GetAccountSecuritySetupResponse",
+	"modelProvider/default/set":                "ConfigWriteResponse",
 	"configRequirements/read":                  "ConfigRequirementsReadResponse",
 	"externalAgentConfig/import/readHistories": "ExternalAgentConfigImportHistoriesReadResponse",
 	"app/read":                                 "AppsReadResponse",
@@ -59,8 +61,6 @@ var resultOverrides = map[string]string{
 
 	// Stable methods that take no params, so their result type cannot be derived.
 	"account/gatewayOAuth/cancel": "GatewayOAuthCancelResponse",
-	"account/gatewayOAuth/login":  "GatewayOAuthLoginResponse",
-	"account/gatewayOAuth/read":   "GatewayOAuthReadResponse",
 
 	// Experimental methods (present only with --experimental) whose result type
 	// cannot be derived because they take no params.
